@@ -1,0 +1,18 @@
+FROM alpine:latest
+
+# Install basic utilities
+RUN apk add --no-cache \
+    curl \
+    bash \
+    git
+
+# Create app directory
+WORKDIR /app
+
+# Add a simple script
+RUN echo '#!/bin/bash' > /app/hello.sh && \
+    echo 'echo "Hello from CI/CD Pipeline!"' >> /app/hello.sh && \
+    chmod +x /app/hello.sh
+
+# Default command
+CMD ["/app/hello.sh"]

@@ -1,0 +1,78 @@
+pipeline {
+    agent {
+        label 'buildah'  // Run on slaves with buildah support
+    }
+    
+    environment {
+        IMAGE_NAME = 'demo-app'
+        IMAGE_TAG = "${env.BUILD_NUMBER}"
+        REGISTRY = 'docker.io'  // Change to your registry
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                echo 'Cloning repository from Gitea...'
+                // Git checkout happens automatically via Jenkins job configuration
+                sh 'git log -1'
+            }
+        }
+        
+        stage('Build Container Image') {
+            steps {
+                echo "Building container image: ${IMAGE_NAME}:${IMAGE_TAG}"
+                sh """
+                    buildah bud \
+                        -t ${IMAGE_NAME}:${IMAGE_TAG} \
+                        -t ${IMAGE_NAME}:latest \
+                        -f Containerfile \
+                        .
+                """
+            }
+        }
+        
+        stage('List Images') {
+            steps {
+                echo 'Built images:'
+                sh 'buildah images'
+            }
+        }
+        
+        stage('Test Image') {
+            steps {
+                echo 'Testing container image...'
+                sh """
+                    # Example: Run a simple test
+                    buildah from --name test-container ${IMAGE_NAME}:${IMAGE_TAG}
+                    buildah run test-container echo "Container test successful"
+                    buildah rm test-container
+                """
+            }
+        }
+        
+        stage('Push Image') {
+            when {
+                branch 'main'  // Only push from main branch
+            }
+            steps {
+                echo "Pushing image to registry..."
+                // Uncomment when you have a registry configured
+                // sh "buildah push ${IMAGE_NAME}:${IMAGE_TAG} docker://${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
+                echo "Push skipped - configure registry first"
+            }
+        }
+    }
+    
+    post {
+        success {
+            echo 'Pipeline completed successfully!'
+        }
+        failure {
+            echo 'Pipeline failed!'
+        }
+        always {
+            // Cleanup
+            sh 'buildah images'
+        }
+    }
+}

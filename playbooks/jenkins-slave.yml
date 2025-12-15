@@ -1,0 +1,135 @@
+---
+- name: Install and Configure Jenkins Slave
+  hosts: all
+  become: yes
+  vars:
+    jenkins_user: "jenkins"
+    jenkins_home: "/home/jenkins"
+    java_version: "17"
+
+  tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install required packages
+      apt:
+        name:
+          - git
+          - curl
+          - wget
+          - software-properties-common
+        state: present
+
+    - name: Install OpenJDK {{ java_version }}
+      apt:
+        name: "openjdk-{{ java_version }}-jdk"
+        state: present
+
+    - name: Create jenkins user
+      user:
+        name: "{{ jenkins_user }}"
+        shell: /bin/bash
+        home: "{{ jenkins_home }}"
+        create_home: yes
+
+    - name: Create workspace directory
+      file:
+        path: "{{ jenkins_home }}/workspace"
+        state: directory
+        owner: "{{ jenkins_user }}"
+        group: "{{ jenkins_user }}"
+        mode: '0755'
+
+    - name: Create SSH directory
+      file:
+        path: "{{ jenkins_home }}/.ssh"
+        state: directory
+        owner: "{{ jenkins_user }}"
+        group: "{{ jenkins_user }}"
+        mode: '0700'
+
+    - name: Fetch master's public key
+      fetch:
+        src: /var/lib/jenkins/jenkins_master_key.pub
+        dest: /tmp/jenkins_master_key.pub
+        flat: yes
+      delegate_to: jenkins-master
+      when: "'jenkins-master' in groups['all']"
+      ignore_errors: yes
+
+    - name: Copy master's public key to slave
+      copy:
+        src: /tmp/jenkins_master_key.pub
+        dest: "{{ jenkins_home }}/.ssh/authorized_keys"
+        owner: "{{ jenkins_user }}"
+        group: "{{ jenkins_user }}"
+        mode: '0600'
+      ignore_errors: yes
+
+    - name: Install buildah dependencies
+      apt:
+        name:
+          - buildah
+          - runc
+          - uidmap
+          - slirp4netns
+          - fuse-overlayfs
+        state: present
+
+    - name: Configure subuid for jenkins user
+      lineinfile:
+        path: /etc/subuid
+        line: "{{ jenkins_user }}:100000:65536"
+        create: yes
+
+    - name: Configure subgid for jenkins user
+      lineinfile:
+        path: /etc/subgid
+        line: "{{ jenkins_user }}:100000:65536"
+        create: yes
+
+    - name: Create containers storage directory
+      file:
+        path: "{{ jenkins_home }}/.local/share/containers"
+        state: directory
+        owner: "{{ jenkins_user }}"
+        group: "{{ jenkins_user }}"
+        mode: '0755'
+
+    - name: Create config directory for containers
+      file:
+        path: "{{ jenkins_home }}/.config/containers"
+        state: directory
+        owner: "{{ jenkins_user }}"
+        group: "{{ jenkins_user }}"
+        mode: '0755'
+
+    - name: Configure buildah for rootless mode
+      copy:
+        dest: "{{ jenkins_home }}/.config/containers/storage.conf"
+        content: |
+          [storage]
+          driver = "overlay"
+          runroot = "/run/user/$(id -u)/containers"
+          graphroot = "{{ jenkins_home }}/.local/share/containers/storage"
+          
+          [storage.options]
+          mount_program = "/usr/bin/fuse-overlayfs"
+        owner: "{{ jenkins_user }}"
+        group: "{{ jenkins_user }}"
+        mode: '0644'
+
+    - name: Enable linger for jenkins user (for rootless containers)
+      command: loginctl enable-linger {{ jenkins_user }}
+      ignore_errors: yes
+
+    - name: Display slave setup information
+      debug:
+        msg:
+          - "Jenkins Slave {{ slave_name }} is ready!"
+          - "IP Address: {{ slave_ip }}"
+          - "SSH access configured for Jenkins master"
+          - "Buildah installed and configured for rootless builds"
+          - "Java version: {{ java_version }}"

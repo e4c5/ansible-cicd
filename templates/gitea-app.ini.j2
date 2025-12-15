@@ -1,0 +1,44 @@
+[server]
+APP_NAME = Gitea: Git with a cup of tea
+RUN_MODE = prod
+RUN_USER = {{ gitea_user }}
+WORK_PATH = {{ gitea_work_dir }}
+
+[repository]
+ROOT = {{ gitea_work_dir }}/repositories
+
+[database]
+DB_TYPE = sqlite3
+PATH = {{ gitea_db_path }}
+
+[server]
+PROTOCOL = http
+DOMAIN = 192.168.56.10
+HTTP_ADDR = 0.0.0.0
+HTTP_PORT = 3000
+ROOT_URL = http://192.168.56.10:3000/
+DISABLE_SSH = false
+SSH_DOMAIN = 192.168.56.10
+SSH_PORT = 22
+LFS_START_SERVER = true
+
+[log]
+MODE = file
+LEVEL = Info
+ROOT_PATH = {{ gitea_work_dir }}/log
+
+[security]
+INSTALL_LOCK = true
+SECRET_KEY = {{ lookup('password', '/dev/null chars=ascii_letters,digits length=64') }}
+INTERNAL_TOKEN = {{ lookup('password', '/dev/null chars=ascii_letters,digits length=106') }}
+
+[service]
+DISABLE_REGISTRATION = false
+REQUIRE_SIGNIN_VIEW = false
+ENABLE_NOTIFY_MAIL = false
+
+[webhook]
+ALLOWED_HOST_LIST = 192.168.56.20
+
+[mailer]
+ENABLED = false

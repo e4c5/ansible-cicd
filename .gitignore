@@ -1,0 +1,19 @@
+# Vagrant
+.vagrant/
+*.box
+
+# Ansible
+*.retry
+.ansible/
+
+# SSH keys
+*.pem
+*.key
+id_rsa*
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

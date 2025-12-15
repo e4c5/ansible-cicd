@@ -1,0 +1,95 @@
+---
+- name: Install and Configure Gitea Server
+  hosts: all
+  become: yes
+  vars:
+    gitea_version: "1.24.7"
+    gitea_user: "git"
+    gitea_home: "/home/git"
+    gitea_work_dir: "/var/lib/gitea"
+    gitea_custom_dir: "/var/lib/gitea/custom"
+    gitea_config_dir: "/etc/gitea"
+    gitea_db_path: "/var/lib/gitea/data/gitea.db"
+
+  tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install required packages
+      apt:
+        name:
+          - git
+          - wget
+          - sqlite3
+        state: present
+
+    - name: Create gitea system user
+      user:
+        name: "{{ gitea_user }}"
+        system: yes
+        shell: /bin/bash
+        home: "{{ gitea_home }}"
+        create_home: yes
+
+    - name: Create required directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ gitea_user }}"
+        group: "{{ gitea_user }}"
+        mode: '0755'
+      loop:
+        - "{{ gitea_work_dir }}"
+        - "{{ gitea_work_dir }}/data"
+        - "{{ gitea_work_dir }}/custom"
+        - "{{ gitea_work_dir }}/log"
+        - "{{ gitea_config_dir }}"
+
+    - name: Download Gitea binary
+      get_url:
+        url: "https://github.com/go-gitea/gitea/releases/download/v{{ gitea_version }}/gitea-{{ gitea_version }}-linux-amd64"
+        dest: /usr/local/bin/gitea
+        mode: '0755'
+        owner: root
+        group: root
+
+    - name: Create Gitea configuration file
+      template:
+        src: ../templates/gitea-app.ini.j2
+        dest: "{{ gitea_config_dir }}/app.ini"
+        owner: "{{ gitea_user }}"
+        group: "{{ gitea_user }}"
+        mode: '0640'
+
+    - name: Create Gitea systemd service file
+      template:
+        src: ../templates/gitea.service.j2
+        dest: /etc/systemd/system/gitea.service
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Reload systemd daemon
+      systemd:
+        daemon_reload: yes
+
+    - name: Enable and start Gitea service
+      systemd:
+        name: gitea
+        enabled: yes
+        state: started
+
+    - name: Wait for Gitea to be ready
+      wait_for:
+        port: 3000
+        delay: 5
+        timeout: 60
+
+    - name: Display Gitea access information
+      debug:
+        msg: 
+          - "Gitea is now running!"
+          - "Access URL: http://192.168.56.10:3000"
+          - "Default admin will be created on first login"

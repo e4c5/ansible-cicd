@@ -1,0 +1,173 @@
+---
+- name: Install and Configure Jenkins Master
+  hosts: all
+  become: yes
+  vars:
+    jenkins_version: "2.528.3"
+    jenkins_home: "/var/lib/jenkins"
+    jenkins_admin_user: "admin"
+    jenkins_admin_password: "admin123"
+    java_version: "17"
+
+  tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install required packages
+      apt:
+        name:
+          - gnupg
+          - software-properties-common
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - git
+        state: present
+
+    - name: Install OpenJDK {{ java_version }}
+      apt:
+        name: "openjdk-{{ java_version }}-jdk"
+        state: present
+
+    - name: Add Jenkins repository key
+      apt_key:
+        url: https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key
+        state: present
+
+    - name: Add Jenkins repository
+      apt_repository:
+        repo: "deb https://pkg.jenkins.io/debian-stable binary/"
+        state: present
+        filename: jenkins
+
+    - name: Update apt cache after adding Jenkins repo
+      apt:
+        update_cache: yes
+
+    - name: Install Jenkins
+      apt:
+        name: "jenkins={{ jenkins_version }}"
+        state: present
+        allow_downgrades: yes
+
+    - name: Ensure Jenkins service is stopped for initial configuration
+      systemd:
+        name: jenkins
+        state: stopped
+
+    - name: Create Jenkins SSH directory
+      file:
+        path: "{{ jenkins_home }}/.ssh"
+        state: directory
+        owner: jenkins
+        group: jenkins
+        mode: '0700'
+
+    - name: Generate SSH key for Jenkins master
+      command: ssh-keygen -t rsa -b 4096 -f {{ jenkins_home }}/.ssh/id_rsa -N ''
+      args:
+        creates: "{{ jenkins_home }}/.ssh/id_rsa"
+
+    - name: Set SSH key permissions
+      file:
+        path: "{{ item }}"
+        owner: jenkins
+        group: jenkins
+        mode: '0600'
+      loop:
+        - "{{ jenkins_home }}/.ssh/id_rsa"
+        - "{{ jenkins_home }}/.ssh/id_rsa.pub"
+
+    - name: Read public key
+      slurp:
+        src: "{{ jenkins_home }}/.ssh/id_rsa.pub"
+      register: jenkins_pubkey
+
+    - name: Save public key to shared location
+      copy:
+        content: "{{ jenkins_pubkey.content | b64decode }}"
+        dest: "{{ jenkins_home }}/jenkins_master_key.pub"
+        mode: '0644'
+
+    - name: Skip initial setup wizard
+      lineinfile:
+        path: /etc/default/jenkins
+        regexp: '^JAVA_ARGS='
+        line: 'JAVA_ARGS="-Djava.awt.headless=true -Djenkins.install.runSetupWizard=false"'
+
+    - name: Create init.groovy.d directory
+      file:
+        path: "{{ jenkins_home }}/init.groovy.d"
+        state: directory
+        owner: jenkins
+        group: jenkins
+        mode: '0755'
+
+    - name: Create admin user setup script
+      template:
+        src: ../templates/basic-security.groovy.j2
+        dest: "{{ jenkins_home }}/init.groovy.d/basic-security.groovy"
+        owner: jenkins
+        group: jenkins
+        mode: '0644'
+
+    - name: Start Jenkins service
+      systemd:
+        name: jenkins
+        state: started
+        enabled: yes
+
+    - name: Wait for Jenkins to start
+      wait_for:
+        port: 8080
+        delay: 10
+        timeout: 300
+
+    - name: Wait for Jenkins to be fully ready
+      uri:
+        url: "http://127.0.0.1:8080/login"
+        status_code: 200
+        timeout: 5
+      register: jenkins_ready
+      until: jenkins_ready.status == 200
+      retries: 30
+      delay: 10
+
+    - name: Install Jenkins CLI
+      get_url:
+        url: "http://127.0.0.1:8080/jnlpJars/jenkins-cli.jar"
+        dest: "{{ jenkins_home }}/jenkins-cli.jar"
+        mode: '0644'
+
+    - name: Install essential Jenkins plugins
+      shell: |
+        java -jar {{ jenkins_home }}/jenkins-cli.jar -s http://127.0.0.1:8080/ -auth {{ jenkins_admin_user }}:{{ jenkins_admin_password }} install-plugin {{ item }}
+      loop:
+        - git
+        - ssh-slaves
+        - workflow-aggregator
+        - pipeline-stage-view
+        - credentials-binding
+        - gitea
+      ignore_errors: yes
+
+    - name: Restart Jenkins to activate plugins
+      systemd:
+        name: jenkins
+        state: restarted
+
+    - name: Wait for Jenkins to restart
+      wait_for:
+        port: 8080
+        delay: 10
+        timeout: 300
+
+    - name: Display Jenkins access information
+      debug:
+        msg:
+          - "Jenkins Master is now running!"
+          - "Access URL: http://192.168.56.20:8080"
+          - "Username: {{ jenkins_admin_user }}"
+          - "Password: {{ jenkins_admin_password }}"
